@@ -16,6 +16,7 @@
   <nav>
     <h2>⚡ HookRelay</h2>
     <button data-page="overview" class="on">Overview</button>
+    <button data-page="chaos">Chaos demo</button>
     <button data-page="destinations">Destinations</button>
     <button data-page="deliveries">Deliveries</button>
     <button data-page="send">Send event</button>
@@ -26,6 +27,21 @@
       <h1>Overview</h1>
       <div class="stats" id="stats"></div><br>
       <div class="card"><b>Attempts in the last 15 minutes</b> <span class="dim">green succeeded, red failed</span><div class="chart" id="chart"></div></div>
+    </section>
+
+    <section id="chaos" hidden>
+      <h1>Chaos demo</h1>
+      <div class="card">
+        <p>Break the built-in receiver and watch the system retry, pause and recover.</p>
+        <div class="row">
+          <button class="primary" id="startDemo">▶ Run chaos demo</button>
+          <span class="dim">or set the receiver:</span>
+          <button data-mode="healthy">Healthy</button><button data-mode="down">Down</button>
+          <button data-mode="limited">Rate limited</button><button data-mode="slow">Slow</button>
+        </div>
+        <p id="demoState"></p>
+      </div>
+      <div class="card"><b>Live timeline</b> <span class="dim">newest first; click a request to inspect it</span><div id="timeline"></div></div>
     </section>
 
     <section id="destinations" hidden>

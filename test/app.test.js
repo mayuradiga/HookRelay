@@ -112,3 +112,23 @@ test('event filters, manual pause, history and stats', async (t) => {
   assert.equal(stats.timeline.reduce((sum, m) => sum + m.ok, 0), 1);
   assert.equal((await call('/deliveries/replay-dead', 'POST')).body.replayed, 0);
 });
+
+test('chaos demo: opens the circuit, recovers and every signature is valid', async (t) => {
+  const { db, call, skipWaiting } = await setup(t);
+  assert.equal((await call('/demo/start', 'POST')).status, 200);
+  await runWorker(db);
+  let demo = (await call('/demo')).body;
+  assert.equal(demo.mode, 'down');
+  assert.ok(demo.pausedSeconds > 0);
+  assert.ok(demo.log.some((e) => e.note?.includes('circuit opened')));
+  await call('/demo/mode', 'POST', { mode: 'healthy' });
+  await skipWaiting();
+  await runWorker(db);
+  await runWorker(db);
+  demo = (await call('/demo')).body;
+  assert.equal((await call('/stats')).body.delivered, 5);
+  assert.ok(demo.log.some((e) => e.note?.includes('circuit closed')));
+  const requests = demo.log.filter((e) => !e.note);
+  assert.equal(requests.length, 10);
+  assert.ok(requests.every((e) => e.signatureValid));
+});

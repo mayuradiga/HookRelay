@@ -1,8 +1,9 @@
 import { send, sign } from './send.js';
+import { inbox, INBOX_URL } from './inbox.js';
 
 export const MAX_ATTEMPTS = 6;
 const BREAKER_AFTER = 5;
-const BREAKER_SECONDS = 60;
+const BREAKER_SECONDS = Number(process.env.BREAKER_SECONDS) || 60;
 
 // Exponential backoff with jitter, so failed deliveries do not all retry at once.
 export function backoffSeconds(attempt, base = Number(process.env.RETRY_SECONDS) || 10) {
@@ -31,7 +32,7 @@ async function claim(db) {
 
 async function deliver(db, job, transport) {
   const [row] = await db.query(
-    `SELECT v.type, v.payload, e.url, e.secret FROM events v, endpoints e WHERE v.id = $1 AND e.id = $2`,
+    `SELECT v.type, v.payload, e.url, e.secret, e.failures FROM events v, endpoints e WHERE v.id = $1 AND e.id = $2`,
     [job.event_id, job.endpoint_id]);
   if (!row) return; // deleted meanwhile
   const body = JSON.stringify({ id: job.event_id, type: row.type, data: JSON.parse(row.payload) });
@@ -48,6 +49,7 @@ async function deliver(db, job, transport) {
     [job.id, job.endpoint_id, result.status ?? null, result.error ?? null, Date.now() - started]);
 
   if (ok) {
+    if (row.url === INBOX_URL && row.failures >= BREAKER_AFTER) inbox.note('Trial request worked: circuit closed, delivery resumed');
     await db.query(`UPDATE deliveries SET status = 'delivered' WHERE id = $1`, [job.id]);
     await db.query('UPDATE endpoints SET failures = 0, paused_until = NULL WHERE id = $1', [job.endpoint_id]);
     return;
@@ -58,12 +60,16 @@ async function deliver(db, job, transport) {
     `UPDATE deliveries SET status = $2, next_attempt_at = now() + make_interval(secs => $3) WHERE id = $1`,
     [job.id, job.attempts >= MAX_ATTEMPTS ? 'dead' : 'pending', wait]);
   // 429 means "slow down", not "broken": pause as asked without counting a failure.
-  await db.query(
+  const [after] = await db.query(
     limited
-      ? 'UPDATE endpoints SET paused_until = now() + make_interval(secs => $2) WHERE id = $1'
+      ? 'UPDATE endpoints SET paused_until = now() + make_interval(secs => $2) WHERE id = $1 RETURNING failures'
       : `UPDATE endpoints SET failures = failures + 1,
-         paused_until = CASE WHEN failures + 1 >= ${BREAKER_AFTER} THEN now() + make_interval(secs => $2) END WHERE id = $1`,
+         paused_until = CASE WHEN failures + 1 >= ${BREAKER_AFTER} THEN now() + make_interval(secs => $2) END WHERE id = $1 RETURNING failures`,
     [job.endpoint_id, limited ? wait : BREAKER_SECONDS]);
+  if (row.url === INBOX_URL) {
+    if (limited) inbox.note(`Receiver asked to slow down: waiting ${Math.round(wait)} s`);
+    else if (after?.failures === BREAKER_AFTER) inbox.note(`${BREAKER_AFTER} failures in a row: circuit opened for ${BREAKER_SECONDS} s`);
+  }
 }
 
 export async function runWorker(db, transport = send) {

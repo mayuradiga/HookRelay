@@ -71,7 +71,37 @@ async function showDetail(id) {
   if (!$('detail').open) $('detail').showModal();
 }
 
+function renderDemo(d) {
+  const state = d.pausedSeconds ? pill(`Circuit open: trial request in ${d.pausedSeconds} s`, 'bad')
+    : d.failures ? pill(`${d.failures} failures in a row`, 'warn') : pill('Circuit closed', 'ok');
+  $('demoState').replaceChildren('Receiver: ', pill(d.mode, d.mode === 'healthy' ? 'ok' : d.mode === 'down' ? 'bad' : 'warn'), ' ', state);
+  const seen = {};
+  const items = [...d.log].reverse().map((entry) => {
+    const time = new Date(entry.at).toLocaleTimeString();
+    if (entry.note) return el('div', { className: 'event note' }, el('span', { className: 'dim' }, time), ' ' + entry.note);
+    const id = entry.headers['Webhook-Id'];
+    seen[id] = (seen[id] || 0) + 1;
+    const attempt = seen[id];
+    return el('div', { className: 'event click', onclick: () => inspect(entry) },
+      el('span', { className: 'dim' }, time), ' ', pill(String(entry.status), entry.status === 200 ? 'ok' : 'bad'),
+      ` Event #${id}${attempt > 1 ? `, retry ${attempt - 1}` : ''} `,
+      pill(entry.signatureValid ? 'signature valid' : 'bad signature', entry.signatureValid ? 'ok' : 'bad'));
+  });
+  $('timeline').replaceChildren(...(items.length ? items.reverse() : [el('p', { className: 'dim' }, 'Nothing yet. Run the chaos demo.')]));
+}
+
+function inspect(entry) {
+  $('detail').replaceChildren(
+    el('h2', {}, 'Received request'),
+    el('p', {}, pill(entry.signatureValid ? 'Signature valid' : 'Signature invalid', entry.signatureValid ? 'ok' : 'bad'), ` answered ${entry.status}`),
+    el('b', {}, 'Headers'), el('pre', {}, Object.entries(entry.headers).map(([k, v]) => `${k}: ${v}`).join('\n')),
+    el('b', {}, 'Body'), el('pre', {}, JSON.stringify(JSON.parse(entry.body), null, 2)),
+    el('button', { onclick: () => $('detail').close() }, 'Close'));
+  $('detail').showModal();
+}
+
 async function load() {
+  renderDemo(await api('/demo'));
   const [stats, endpoints, list] = await Promise.all(['/stats', '/endpoints', '/deliveries'].map((p) => api(p)));
   deliveries = list;
   renderStats(stats);
@@ -107,6 +137,8 @@ for (const tab of document.querySelectorAll('[data-page]')) {
     }
   };
 }
+$('startDemo').onclick = () => run(() => api('/demo/start', 'POST'));
+for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => run(() => api('/demo/mode', 'POST', { mode: b.dataset.mode }));
 $('theme').onclick = () => document.documentElement.classList.toggle('light');
 $('filter').onchange = $('search').oninput = renderDeliveries;
 $('replayAll').onclick = () => run(async () => say(`Replaying ${(await api('/deliveries/replay-dead', 'POST')).replayed} deliveries`));

@@ -13,6 +13,8 @@ A webhook delivery service: publish an event once, and it is delivered to every 
 - Dashboard with success rate, response time and a 15-minute activity chart
 - Attempt history for every delivery, and replay of all dead deliveries
 - Event-type subscriptions, and pause or resume per destination
+- Chaos demo: break a built-in receiver and watch retries, the circuit breaker and recovery on a live timeline
+- Request inspector with signature verification for the built-in receiver
 - Built-in test receivers: `sink://ok`, `sink://fail`, `sink://flaky`, `sink://limited`
 
 ## Run it

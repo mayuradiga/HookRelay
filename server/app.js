@@ -1,10 +1,12 @@
 import express from 'express';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
-import { parseDestination } from './send.js';
+import { parseDestination, verify } from './send.js';
+import { inbox, INBOX_URL, MODES } from './inbox.js';
 
 const hash = (s) => createHash('sha256').update(s).digest();
 
-export function createApp({ db, apiKey }) {
+export function createApp({ db, apiKey, repairAfterMs = 12000 }) {
+  let repairTimer;
   const app = express();
   app.use(express.json({ limit: '100kb' }));
   const fail = (res, code, error) => res.status(code).json({ error });
@@ -125,6 +127,54 @@ export function createApp({ db, apiKey }) {
        LEFT JOIN attempts a ON date_trunc('minute', a.created_at) = date_trunc('minute', now()) - make_interval(mins => m.ago)
        GROUP BY m.ago ORDER BY m.ago DESC`);
     res.json({ ...stats, ...totals, timeline });
+  });
+
+  const demoEndpoint = async () => {
+    const [found] = await db.query('SELECT id, secret FROM endpoints WHERE url = $1 ORDER BY id LIMIT 1', [INBOX_URL]);
+    if (found) return found;
+    const [made] = await db.query(
+      `INSERT INTO endpoints (url, secret, rate_per_min, event_types) VALUES ($1, $2, 600, 'demo.order') RETURNING id, secret`,
+      [INBOX_URL, 'whsec_' + randomBytes(24).toString('hex')]);
+    return made;
+  };
+
+  app.get('/api/demo', async (req, res) => {
+    const [endpoint] = await db.query(
+      `SELECT secret, failures, enabled,
+         GREATEST(0, ceil(extract(epoch FROM paused_until - now())))::int AS paused_seconds
+       FROM endpoints WHERE url = $1 ORDER BY id LIMIT 1`, [INBOX_URL]);
+    const log = inbox.log.map((entry) => entry.note ? entry : {
+      ...entry,
+      signatureValid: Boolean(endpoint) && verify(endpoint.secret, Number(entry.headers['Webhook-Timestamp']), entry.body,
+        entry.headers['Webhook-Signature'], Infinity),
+    });
+    res.json({ mode: inbox.mode, failures: endpoint?.failures ?? 0, pausedSeconds: endpoint?.paused_seconds ?? 0, log });
+  });
+
+  app.post('/api/demo/mode', (req, res) => {
+    if (!MODES.includes(req.body?.mode)) return fail(res, 400, 'Unknown mode');
+    clearTimeout(repairTimer);
+    inbox.setMode(req.body.mode);
+    res.json({ ok: true });
+  });
+
+  // Breaks the receiver, sends five events, then repairs it, so the recovery can be watched.
+  app.post('/api/demo/start', async (req, res) => {
+    const endpoint = await demoEndpoint();
+    clearTimeout(repairTimer);
+    await db.query(`DELETE FROM deliveries WHERE endpoint_id = $1 AND status = 'pending'`, [endpoint.id]);
+    await db.query('UPDATE endpoints SET failures = 0, paused_until = NULL, enabled = true WHERE id = $1', [endpoint.id]);
+    inbox.log = [];
+    inbox.setMode('down');
+    for (let order = 1; order <= 5; order++) {
+      await db.query(
+        `WITH event AS (INSERT INTO events (type, payload) VALUES ('demo.order', $2) RETURNING id)
+         INSERT INTO deliveries (event_id, endpoint_id) SELECT id, $1 FROM event`,
+        [endpoint.id, JSON.stringify({ orderId: order })]);
+    }
+    repairTimer = setTimeout(() => inbox.setMode('healthy'), repairAfterMs);
+    repairTimer.unref();
+    res.json({ ok: true });
   });
 
   return app;

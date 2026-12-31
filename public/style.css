@@ -41,3 +41,6 @@ dialog::backdrop{background:#0009}
 #message{position:fixed;right:16px;bottom:16px;background:var(--card);border:1px solid var(--accent);padding:10px 16px;border-radius:10px;max-width:90vw}
 #message:empty{display:none}
 @media(max-width:700px){.shell{flex-direction:column}nav{width:auto;flex-direction:row;flex-wrap:wrap;border-right:0;border-bottom:1px solid var(--line)}nav h2{width:100%;margin:0}nav .foot{margin:0}main{padding:14px}}
+.event{padding:9px 6px;border-bottom:1px solid var(--line)}
+.event.note{color:var(--accent)}
+.event.click{cursor:pointer}.event.click:hover{background:var(--bg)}

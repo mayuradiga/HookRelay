@@ -5,6 +5,7 @@ import dns from 'node:dns';
 import net from 'node:net';
 import http from 'node:http';
 import https from 'node:https';
+import { inbox, INBOX_URL } from './inbox.js';
 
 const blocked = new net.BlockList();
 for (const [ip, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
@@ -20,7 +21,7 @@ export const isPublicIp = (ip) => (net.isIPv4(ip) ? !blocked.check(ip, 'ipv4')
 export const TEST_SINKS = { 'sink://ok': 200, 'sink://fail': 500, 'sink://limited': 429, 'sink://flaky': 200 };
 
 export function parseDestination(raw) {
-  if (raw in TEST_SINKS) return raw;
+  if (raw in TEST_SINKS || raw === INBOX_URL) return raw;
   const url = new URL(raw);
   if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Only http and https URLs are allowed');
   const host = url.hostname.replace(/^\[|\]$/g, '');
@@ -51,6 +52,7 @@ function safeLookup(hostname, options, callback) {
 
 // Always resolves: { status, retryAfter } or { error }. Redirects are not followed.
 export function send(destination, body, headers) {
+  if (destination === INBOX_URL) return inbox.receive(body, headers);
   if (destination in TEST_SINKS) {
     const status = destination === 'sink://flaky' && Math.random() < 0.4 ? 500 : TEST_SINKS[destination];
     return Promise.resolve({ status, retryAfter: destination === 'sink://limited' ? 30 : undefined });
