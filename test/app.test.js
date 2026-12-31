@@ -132,3 +132,25 @@ test('chaos demo: opens the circuit, recovers and every signature is valid', asy
   assert.equal(requests.length, 10);
   assert.ok(requests.every((e) => e.signatureValid));
 });
+
+test('demo visitors can run the demo but cannot see or change real destinations', async (t) => {
+  const db = await createDb();
+  const server = createApp({ db, apiKey: 'key', demoLogin: true }).listen(0);
+  t.after(async () => { server.close(); await db.close(); });
+  const call = async (path, method, key, body) => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, {
+      method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: body && JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  await call('/endpoints', 'POST', 'key', { url: 'https://example.com/private-token' });
+  await call('/events', 'POST', 'key', { type: 'real.event' });
+  const [real] = (await call('/deliveries', 'GET', 'key')).body;
+  assert.equal((await call('/demo/start', 'POST', 'demo')).status, 200);
+  assert.ok((await call('/endpoints', 'GET', 'demo')).body.every((e) => e.url.startsWith('inbox://')));
+  assert.ok((await call('/deliveries', 'GET', 'demo')).body.every((d) => d.url.startsWith('inbox://')));
+  assert.equal((await call(`/deliveries/${real.id}`, 'GET', 'demo')).status, 404);
+  for (const [path, method] of [['/endpoints', 'POST'], ['/events', 'POST'], ['/endpoints/1', 'DELETE'], ['/endpoints/1', 'PATCH'], ['/deliveries/replay-dead', 'POST']]) {
+    assert.equal((await call(path, method, 'demo', {})).status, 403, `${method} ${path}`);
+  }
+});

@@ -21,6 +21,10 @@ A webhook delivery service: publish an event once, and it is delivered to every 
 Needs Node.js 20 or newer. Run `npm install` then `npm start`, and open http://localhost:3100.
 The API key is written to `api-key.txt` on first start. `npm test` runs the tests, `npm run loadtest` measures throughput.
 
+## Deploy (Render and Neon)
+Create an empty PostgreSQL database, then create a Render Blueprint from this repository and set `DATABASE_URL`.
+Render generates `API_KEY`. **Try the demo** lets visitors run the chaos demo without it.
+
 ## Publish an event
 
     POST /api/events

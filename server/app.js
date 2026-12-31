@@ -5,17 +5,27 @@ import { inbox, INBOX_URL, MODES } from './inbox.js';
 
 const hash = (s) => createHash('sha256').update(s).digest();
 
-export function createApp({ db, apiKey, repairAfterMs = 12000 }) {
+export function createApp({ db, apiKey, demoLogin = false, repairAfterMs = 12000 }) {
   let repairTimer;
   const app = express();
   app.use(express.json({ limit: '100kb' }));
   const fail = (res, code, error) => res.status(code).json({ error });
   const toId = (v) => (Number.isInteger(Number(v)) && Number(v) > 0 && Number(v) < 2147483647 ? Number(v) : null);
 
+  app.get('/config', (req, res) => res.json({ demo: demoLogin }));
+
+  // What a demo visitor may do. Real destination URLs can contain secrets, so visitors only see test ones.
+  const demoMayCall = (req) => (req.method === 'GET' && /^\/(stats|endpoints|deliveries(\/\d+)?|demo)$/.test(req.path))
+    || (req.method === 'POST' && /^\/demo\/(start|mode)$/.test(req.path));
+  const onlyTest = (req) => (req.demo ? `(e.url LIKE 'sink://%' OR e.url LIKE 'inbox://%')` : 'true');
+
   app.use('/api', (req, res, next) => {
     const given = (req.headers.authorization || '').replace('Bearer ', '');
     // Constant-time comparison, so the key cannot be guessed from response timing.
-    if (!timingSafeEqual(hash(given), hash(apiKey))) return fail(res, 401, 'Wrong API key');
+    if (demoLogin && given === 'demo') {
+      if (!demoMayCall(req)) return fail(res, 403, 'The demo can only run the chaos demo and view test data');
+      req.demo = true;
+    } else if (!timingSafeEqual(hash(given), hash(apiKey))) return fail(res, 401, 'Wrong API key');
     next();
   });
 
@@ -41,7 +51,7 @@ export function createApp({ db, apiKey, repairAfterMs = 12000 }) {
     `SELECT e.id, e.url, e.rate_per_min, e.event_types, e.enabled, e.failures, COALESCE(e.paused_until > now(), false) AS paused,
        count(a.id)::int AS total, count(a.id) FILTER (WHERE a.status_code BETWEEN 200 AND 299)::int AS ok,
        round(avg(a.ms))::int AS avg_ms
-     FROM endpoints e LEFT JOIN attempts a ON a.endpoint_id = e.id GROUP BY e.id ORDER BY e.id`)));
+     FROM endpoints e LEFT JOIN attempts a ON a.endpoint_id = e.id WHERE ${onlyTest(req)} GROUP BY e.id ORDER BY e.id`)));
 
   // Pause or resume by hand. Resuming also closes the circuit breaker.
   app.patch('/api/endpoints/:id', async (req, res) => {
@@ -84,12 +94,12 @@ export function createApp({ db, apiKey, repairAfterMs = 12000 }) {
     `SELECT d.id, d.status, d.attempts, v.type, e.url, a.status_code, a.error
      FROM deliveries d JOIN events v ON v.id = d.event_id JOIN endpoints e ON e.id = d.endpoint_id
      LEFT JOIN LATERAL (SELECT status_code, error FROM attempts WHERE delivery_id = d.id ORDER BY id DESC LIMIT 1) a ON true
-     ORDER BY d.id DESC LIMIT 100`)));
+     WHERE ${onlyTest(req)} ORDER BY d.id DESC LIMIT 100`)));
 
   app.get('/api/deliveries/:id', async (req, res) => {
     const [delivery] = await db.query(
       `SELECT d.id, d.status, d.attempts, v.type, v.payload, v.created_at, e.url
-       FROM deliveries d JOIN events v ON v.id = d.event_id JOIN endpoints e ON e.id = d.endpoint_id WHERE d.id = $1`,
+       FROM deliveries d JOIN events v ON v.id = d.event_id JOIN endpoints e ON e.id = d.endpoint_id WHERE d.id = $1 AND ${onlyTest(req)}`,
       [toId(req.params.id)]);
     if (!delivery) return fail(res, 404, 'No such delivery');
     const history = await db.query(
@@ -162,7 +172,8 @@ export function createApp({ db, apiKey, repairAfterMs = 12000 }) {
   app.post('/api/demo/start', async (req, res) => {
     const endpoint = await demoEndpoint();
     clearTimeout(repairTimer);
-    await db.query(`DELETE FROM deliveries WHERE endpoint_id = $1 AND status = 'pending'`, [endpoint.id]);
+    // Clear earlier demo runs, so visitors cannot fill the database.
+    await db.query(`DELETE FROM events WHERE type = 'demo.order'`);
     await db.query('UPDATE endpoints SET failures = 0, paused_until = NULL, enabled = true WHERE id = $1', [endpoint.id]);
     inbox.log = [];
     inbox.setMode('down');

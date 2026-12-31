@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: hookrelay
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: API_KEY
+        generateValue: true
+      - key: DEMO_LOGIN
+        value: "true"
+      - key: RETRY_SECONDS
+        value: "5"
+      - key: BREAKER_SECONDS
+        value: "20"

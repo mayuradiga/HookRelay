@@ -13,7 +13,7 @@ if (!process.env.API_KEY && !existsSync(keyFile)) writeFileSync(keyFile, randomB
 const apiKey = process.env.API_KEY || readFileSync(keyFile, 'utf8').trim();
 
 const db = await createDb(`${root}data`);
-const app = createApp({ db, apiKey });
+const app = createApp({ db, apiKey, demoLogin: process.env.DEMO_LOGIN === 'true' });
 app.use(express.static(`${root}public`));
 
 let busy = false;

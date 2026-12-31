@@ -142,6 +142,12 @@ for (const b of document.querySelectorAll('[data-mode]')) b.onclick = () => run(
 $('theme').onclick = () => document.documentElement.classList.toggle('light');
 $('filter').onchange = $('search').oninput = renderDeliveries;
 $('replayAll').onclick = () => run(async () => say(`Replaying ${(await api('/deliveries/replay-dead', 'POST')).replayed} deliveries`));
+fetch('/config').then((r) => r.json()).then((c) => ($('demoLogin').hidden = !c.demo)).catch(() => {});
+$('demoLogin').onclick = () => {
+  $('key').value = 'demo';
+  $('login').requestSubmit();
+  document.querySelector('[data-page=chaos]').click();
+};
 $('add').onsubmit = (e) => {
   e.preventDefault();
   run(async () => {
