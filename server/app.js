@@ -27,12 +27,30 @@ export function createApp({ db, apiKey }) {
       return fail(res, 400, e.message);
     }
     const secret = 'whsec_' + randomBytes(24).toString('hex');
-    const [row] = await db.query('INSERT INTO endpoints (url, secret, rate_per_min) VALUES ($1, $2, $3) RETURNING id, url', [url, secret, rate]);
+    const types = String(req.body.eventTypes || '').split(',').map((t) => t.trim()).filter(Boolean).join(',');
+    if (types.length > 500) return fail(res, 400, 'The event list is too long');
+    const [row] = await db.query(
+      'INSERT INTO endpoints (url, secret, rate_per_min, event_types) VALUES ($1, $2, $3, $4) RETURNING id, url',
+      [url, secret, rate, types]);
     res.status(201).json({ ...row, secret }); // shown once, never listed again
   });
 
   app.get('/api/endpoints', async (req, res) => res.json(await db.query(
-    `SELECT id, url, rate_per_min, failures, COALESCE(paused_until > now(), false) AS paused FROM endpoints ORDER BY id`)));
+    `SELECT e.id, e.url, e.rate_per_min, e.event_types, e.enabled, e.failures, COALESCE(e.paused_until > now(), false) AS paused,
+       count(a.id)::int AS total, count(a.id) FILTER (WHERE a.status_code BETWEEN 200 AND 299)::int AS ok,
+       round(avg(a.ms))::int AS avg_ms
+     FROM endpoints e LEFT JOIN attempts a ON a.endpoint_id = e.id GROUP BY e.id ORDER BY e.id`)));
+
+  // Pause or resume by hand. Resuming also closes the circuit breaker.
+  app.patch('/api/endpoints/:id', async (req, res) => {
+    if (typeof req.body?.enabled !== 'boolean') return fail(res, 400, 'enabled must be true or false');
+    const rows = await db.query(
+      `UPDATE endpoints SET enabled = $2, failures = CASE WHEN $2 THEN 0 ELSE failures END,
+         paused_until = CASE WHEN $2 THEN NULL ELSE paused_until END WHERE id = $1 RETURNING id`,
+      [toId(req.params.id), req.body.enabled]);
+    if (!rows.length) return fail(res, 404, 'No such destination');
+    res.json({ ok: true });
+  });
 
   app.delete('/api/endpoints/:id', async (req, res) => {
     await db.query('DELETE FROM endpoints WHERE id = $1', [toId(req.params.id)]);
@@ -51,6 +69,7 @@ export function createApp({ db, apiKey }) {
          ON CONFLICT (idempotency_key) DO NOTHING RETURNING id
        ), queued AS (
          INSERT INTO deliveries (event_id, endpoint_id) SELECT event.id, endpoints.id FROM event, endpoints
+         WHERE endpoints.event_types = '' OR $1 = ANY(string_to_array(endpoints.event_types, ','))
        )
        SELECT id FROM event`,
       [type.trim(), JSON.stringify(payload), key]);
@@ -65,6 +84,23 @@ export function createApp({ db, apiKey }) {
      LEFT JOIN LATERAL (SELECT status_code, error FROM attempts WHERE delivery_id = d.id ORDER BY id DESC LIMIT 1) a ON true
      ORDER BY d.id DESC LIMIT 100`)));
 
+  app.get('/api/deliveries/:id', async (req, res) => {
+    const [delivery] = await db.query(
+      `SELECT d.id, d.status, d.attempts, v.type, v.payload, v.created_at, e.url
+       FROM deliveries d JOIN events v ON v.id = d.event_id JOIN endpoints e ON e.id = d.endpoint_id WHERE d.id = $1`,
+      [toId(req.params.id)]);
+    if (!delivery) return fail(res, 404, 'No such delivery');
+    const history = await db.query(
+      'SELECT status_code, error, ms, created_at FROM attempts WHERE delivery_id = $1 ORDER BY id', [delivery.id]);
+    res.json({ ...delivery, history });
+  });
+
+  app.post('/api/deliveries/replay-dead', async (req, res) => {
+    const rows = await db.query(
+      `UPDATE deliveries SET status = 'pending', attempts = 0, next_attempt_at = now() WHERE status = 'dead' RETURNING id`);
+    res.json({ replayed: rows.length });
+  });
+
   app.post('/api/deliveries/:id/replay', async (req, res) => {
     const rows = await db.query(
       `UPDATE deliveries SET status = 'pending', attempts = 0, next_attempt_at = now() WHERE id = $1 AND status = 'dead' RETURNING id`,
@@ -78,7 +114,17 @@ export function createApp({ db, apiKey }) {
       `SELECT count(*) FILTER (WHERE status = 'pending')::int AS pending,
          count(*) FILTER (WHERE status = 'delivered')::int AS delivered,
          count(*) FILTER (WHERE status = 'dead')::int AS dead FROM deliveries`);
-    res.json(stats);
+    const [totals] = await db.query(
+      `SELECT count(*)::int AS attempts, count(*) FILTER (WHERE status_code BETWEEN 200 AND 299)::int AS ok,
+         round(avg(ms))::int AS avg_ms FROM attempts`);
+    // Attempts in each of the last 15 minutes, including empty minutes.
+    const timeline = await db.query(
+      `SELECT count(a.id) FILTER (WHERE a.status_code BETWEEN 200 AND 299)::int AS ok,
+         count(a.id) FILTER (WHERE a.id IS NOT NULL AND (a.status_code IS NULL OR a.status_code NOT BETWEEN 200 AND 299))::int AS failed
+       FROM generate_series(14, 0, -1) AS m(ago)
+       LEFT JOIN attempts a ON date_trunc('minute', a.created_at) = date_trunc('minute', now()) - make_interval(mins => m.ago)
+       GROUP BY m.ago ORDER BY m.ago DESC`);
+    res.json({ ...stats, ...totals, timeline });
   });
 
   return app;

@@ -17,7 +17,7 @@ export const isPublicIp = (ip) => (net.isIPv4(ip) ? !blocked.check(ip, 'ipv4')
   : net.isIPv6(ip) && !/^2002:/i.test(ip) && globalV6.check(ip, 'ipv6'));
 
 // Built-in fake receivers, so failures can be demonstrated without another server.
-export const TEST_SINKS = { 'sink://ok': 200, 'sink://fail': 500, 'sink://limited': 429 };
+export const TEST_SINKS = { 'sink://ok': 200, 'sink://fail': 500, 'sink://limited': 429, 'sink://flaky': 200 };
 
 export function parseDestination(raw) {
   if (raw in TEST_SINKS) return raw;
@@ -52,7 +52,8 @@ function safeLookup(hostname, options, callback) {
 // Always resolves: { status, retryAfter } or { error }. Redirects are not followed.
 export function send(destination, body, headers) {
   if (destination in TEST_SINKS) {
-    return Promise.resolve({ status: TEST_SINKS[destination], retryAfter: destination === 'sink://limited' ? 30 : undefined });
+    const status = destination === 'sink://flaky' && Math.random() < 0.4 ? 500 : TEST_SINKS[destination];
+    return Promise.resolve({ status, retryAfter: destination === 'sink://limited' ? 30 : undefined });
   }
   return new Promise((resolve) => {
     try {

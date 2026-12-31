@@ -90,3 +90,25 @@ test('circuit breaker, rate limit and 429', async (t) => {
   assert.equal(limited.paused, true);
   assert.equal(limited.failures, 0, '429 is not counted as a failure');
 });
+
+test('event filters, manual pause, history and stats', async (t) => {
+  const { db, call } = await setup(t);
+  await call('/endpoints', 'POST', { url: 'sink://ok', eventTypes: 'order.created, order.paid' });
+  await call('/events', 'POST', { type: 'user.created' });
+  assert.equal((await call('/deliveries')).body.length, 0, 'not subscribed');
+  await call('/events', 'POST', { type: 'order.paid', payload: { n: 7 } });
+  const [endpoint] = (await call('/endpoints')).body;
+  await call(`/endpoints/${endpoint.id}`, 'PATCH', { enabled: false });
+  assert.equal(await runWorker(db), 0, 'disabled destinations receive nothing');
+  await call(`/endpoints/${endpoint.id}`, 'PATCH', { enabled: true });
+  assert.equal(await runWorker(db), 1);
+  const [delivery] = (await call('/deliveries')).body;
+  const detail = (await call(`/deliveries/${delivery.id}`)).body;
+  assert.equal(detail.history.length, 1);
+  assert.deepEqual(JSON.parse(detail.payload), { n: 7 });
+  const stats = (await call('/stats')).body;
+  assert.equal(stats.ok, 1);
+  assert.equal(stats.timeline.length, 15);
+  assert.equal(stats.timeline.reduce((sum, m) => sum + m.ok, 0), 1);
+  assert.equal((await call('/deliveries/replay-dead', 'POST')).body.replayed, 0);
+});

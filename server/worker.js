@@ -13,7 +13,7 @@ async function claim(db) {
   const endpoints = await db.query(
     `SELECT e.id, e.rate_per_min, e.failures,
        (SELECT count(*)::int FROM attempts a WHERE a.endpoint_id = e.id AND a.created_at > now() - interval '1 minute') AS recent
-     FROM endpoints e WHERE e.paused_until IS NULL OR e.paused_until <= now()`);
+     FROM endpoints e WHERE e.enabled AND (e.paused_until IS NULL OR e.paused_until <= now())`);
   const claimed = [];
   for (const e of endpoints) {
     // A destination that has been failing gets a single trial request (half-open circuit).

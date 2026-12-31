@@ -1,99 +1,70 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>HookRelay</title>
-<style>
-body{font-family:system-ui,sans-serif;background:#0d1220;color:#e7ebf5;max-width:960px;margin:0 auto;padding:16px}
-input,button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid #2b3658;background:#161d30;color:inherit}
-button{background:#4f6ef7;cursor:pointer}
-.card{background:#161d30;border:1px solid #263050;border-radius:12px;padding:14px;margin:12px 0;overflow-x:auto}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:6px;border-bottom:1px solid #263050}
-.delivered{color:#4fd69c}.dead{color:#ff7a6b}.pending{color:#ffc247}
-.secret{word-break:break-all;color:#ffc247}
-</style>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HookRelay</title><link rel="stylesheet" href="style.css">
 </head>
 <body>
-<h1>HookRelay</h1>
-<form id="login" class="row"><input id="key" type="password" placeholder="API key" required><button>Open dashboard</button></form>
-<p id="message" role="status"></p>
-<main id="app" hidden>
-  <div class="card row" id="stats"></div>
-  <div class="card">
-    <h3>Destinations</h3>
-    <form id="add" class="row">
-      <input name="url" placeholder="https://… or sink://ok, sink://fail, sink://limited" size="45" required>
-      <input name="ratePerMin" type="number" min="1" placeholder="Per minute (60)">
-      <button>Add</button>
-    </form>
-    <p class="secret" id="secret"></p>
-    <table id="endpoints"></table>
-  </div>
-  <div class="card">
-    <h3>Send a test event</h3>
-    <form id="publish" class="row"><input name="type" value="order.created" required><button>Send</button></form>
-  </div>
-  <div class="card"><h3>Deliveries</h3><table id="deliveries"></table></div>
-</main>
-<script>
-let key = '';
-const $ = (id) => document.getElementById(id);
-async function api(path, method = 'GET', body) {
-  const res = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key }, body: body && JSON.stringify(body) });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Request failed');
-  return data;
-}
-// textContent everywhere: values from users are never treated as HTML.
-function table(el, headings, rows) {
-  el.replaceChildren(...[headings, ...rows].map((cells, i) => {
-    const tr = document.createElement('tr');
-    for (const c of cells) {
-      const td = document.createElement(i ? 'td' : 'th');
-      if (c instanceof Node) td.append(c); else td.textContent = c ?? '';
-      tr.append(td);
-    }
-    return tr;
-  }));
-}
-function button(label, action) {
-  const b = document.createElement('button');
-  b.textContent = label;
-  b.onclick = () => run(action);
-  return b;
-}
-async function load() {
-  const [stats, endpoints, deliveries] = await Promise.all(['/stats', '/endpoints', '/deliveries'].map((p) => api(p)));
-  $('stats').textContent = `Pending: ${stats.pending}   ·   Delivered: ${stats.delivered}   ·   Dead: ${stats.dead}`;
-  table($('endpoints'), ['URL', 'Per minute', 'Failures in a row', 'State', ''], endpoints.map((e) =>
-    [e.url, e.rate_per_min, e.failures, e.paused ? 'Paused' : 'Active', button('Remove', () => api('/endpoints/' + e.id, 'DELETE'))]));
-  table($('deliveries'), ['ID', 'Event', 'Destination', 'Status', 'Attempts', 'Last result', ''], deliveries.map((d) => {
-    const status = document.createElement('span');
-    status.className = status.textContent = d.status;
-    return [d.id, d.type, d.url, status, d.attempts, d.status_code ?? d.error,
-      d.status === 'dead' ? button('Replay', () => api(`/deliveries/${d.id}/replay`, 'POST')) : ''];
-  }));
-}
-async function run(action) {
-  try { $('message').textContent = ''; await action(); await load(); } catch (e) { $('message').textContent = e.message; }
-}
-$('login').onsubmit = (e) => {
-  e.preventDefault();
-  key = $('key').value.trim();
-  run(async () => { await api('/stats'); $('app').hidden = false; $('login').hidden = true; setInterval(() => load().catch(() => {}), 2000); });
-};
-$('add').onsubmit = (e) => {
-  e.preventDefault();
-  run(async () => {
-    const made = await api('/endpoints', 'POST', Object.fromEntries(new FormData(e.target)));
-    $('secret').textContent = 'Signing secret (shown once): ' + made.secret;
-    e.target.reset();
-  });
-};
-$('publish').onsubmit = (e) => {
-  e.preventDefault();
-  run(() => api('/events', 'POST', { type: new FormData(e.target).get('type'), payload: { orderId: Date.now() } }));
-};
-</script>
+<form id="login" class="login card">
+  <h1>⚡ HookRelay</h1>
+  <p class="dim">Reliable webhook delivery</p>
+  <input id="key" type="password" placeholder="API key" required>
+  <button class="primary">Open dashboard</button>
+</form>
+
+<div id="app" class="shell" hidden>
+  <nav>
+    <h2>⚡ HookRelay</h2>
+    <button data-page="overview" class="on">Overview</button>
+    <button data-page="destinations">Destinations</button>
+    <button data-page="deliveries">Deliveries</button>
+    <button data-page="send">Send event</button>
+    <button id="theme" class="foot">Light / dark</button>
+  </nav>
+  <main>
+    <section id="overview">
+      <h1>Overview</h1>
+      <div class="stats" id="stats"></div><br>
+      <div class="card"><b>Attempts in the last 15 minutes</b> <span class="dim">green succeeded, red failed</span><div class="chart" id="chart"></div></div>
+    </section>
+
+    <section id="destinations" hidden>
+      <h1>Destinations</h1>
+      <form id="add" class="card row">
+        <input class="grow" name="url" placeholder="https://… or sink://ok, sink://fail, sink://flaky, sink://limited" required>
+        <input name="eventTypes" placeholder="Events (blank = all)">
+        <input name="ratePerMin" type="number" min="1" placeholder="Per minute (60)">
+        <button class="primary">Add destination</button>
+      </form>
+      <p class="secret" id="secret"></p>
+      <div class="card"><table id="endpoints"></table></div>
+    </section>
+
+    <section id="deliveries" hidden>
+      <h1>Deliveries</h1>
+      <div class="row card">
+        <select id="filter"><option value="">All statuses</option><option>pending</option><option>delivered</option><option>dead</option></select>
+        <input id="search" class="grow" placeholder="Search by event or destination">
+        <button id="replayAll">Replay all dead</button>
+      </div>
+      <div class="card"><table id="list"></table><p class="dim">Click a row to see its payload and every attempt.</p></div>
+    </section>
+
+    <section id="send" hidden>
+      <h1>Send event</h1>
+      <form id="publish" class="card">
+        <div class="row">
+          <input class="grow" name="type" value="order.created" required>
+          <input class="grow" name="idem" placeholder="Idempotency key (optional)">
+        </div>
+        <textarea name="payload">{ "orderId": 42, "amount": 499 }</textarea>
+        <div class="row"><button class="primary">Send event</button><button type="button" id="burst">Send 20 at once</button></div>
+      </form>
+    </section>
+  </main>
+</div>
+<dialog id="detail"></dialog>
+<div id="message" role="status"></div>
+<script src="app.js"></script>
 </body>
 </html>

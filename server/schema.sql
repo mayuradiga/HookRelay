@@ -33,3 +33,5 @@ CREATE TABLE IF NOT EXISTS attempts (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS attempts_recent ON attempts(endpoint_id, created_at);
+ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS event_types TEXT NOT NULL DEFAULT '';
+ALTER TABLE endpoints ADD COLUMN IF NOT EXISTS enabled BOOLEAN NOT NULL DEFAULT true;

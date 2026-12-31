@@ -10,6 +10,10 @@ A webhook delivery service: publish an event once, and it is delivered to every 
 - Circuit breaker: 5 failures in a row pause a destination, then one trial request
 - Job queue in PostgreSQL (leases and `SKIP LOCKED`)
 - SSRF protection on destination URLs
+- Dashboard with success rate, response time and a 15-minute activity chart
+- Attempt history for every delivery, and replay of all dead deliveries
+- Event-type subscriptions, and pause or resume per destination
+- Built-in test receivers: `sink://ok`, `sink://fail`, `sink://flaky`, `sink://limited`
 
 ## Run it
 Needs Node.js 20 or newer. Run `npm install` then `npm start`, and open http://localhost:3100.
